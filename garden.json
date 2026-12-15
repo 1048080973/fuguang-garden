@@ -1,11 +1,11 @@
 {
   "state": {
-    "leafsize": "60",
-    "distance": "71",
-    "travel": "45",
-    "plantx": "94.624",
-    "planty": "83.862",
-    "plantstart": "-1",
+    "leafsize": "91",
+    "distance": "73",
+    "travel": "60",
+    "plantx": "97.127",
+    "planty": "84.235",
+    "plantstart": "97.127",
     "plantend": "-1",
     "frost": "0",
     "grain": "0",
@@ -18,21 +18,21 @@
   },
   "plants": [
     {
-      "leafsize": 60,
-      "distance": 71,
-      "travel": 45,
-      "plantx": 94.624,
-      "planty": 83.862,
-      "plantstart": -1,
+      "leafsize": 91,
+      "distance": 73,
+      "travel": 60,
+      "plantx": 97.127,
+      "planty": 84.235,
+      "plantstart": 97.127,
       "plantend": -1,
-      "id": "base",
-      "number": 1,
-      "asset": "image"
+      "id": "41diez-1ow7zse-x7lwak",
+      "number": 4,
+      "asset": "us3y1k-1wsej8i-by80yq"
     }
   ],
-  "selected": "base",
+  "selected": "41diez-1ow7zse-x7lwak",
   "images": {
-    "image": "./fuguang-media/aca4179cabc881b295299e1bf71c2de3cb2789f5ae18afff6cb4ffe3334d8765.png"
+    "us3y1k-1wsej8i-by80yq": "./fuguang-media/18069d4f2226824a71f6589d2ce6785fea01d6f9ae625b93459c91dcf3a24a42.png"
   },
   "media": {
     "garden.png": "./fuguang-media/80d353a9183ddd527450914d7ceacc6ba45aa3ebf03d6434928c1cb9743ca8ca.png",
