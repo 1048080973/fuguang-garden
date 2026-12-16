@@ -1,7 +1,7 @@
 {
   "state": {
     "leafsize": "91",
-    "distance": "73",
+    "distance": "74",
     "travel": "60",
     "plantx": "97.127",
     "planty": "84.235",
@@ -9,17 +9,17 @@
     "plantend": "-1",
     "frost": "0",
     "grain": "0",
-    "shine": "6",
+    "shine": "0",
     "wire": "23",
-    "radius": "12",
-    "pitch": "8",
-    "thickness": "0.5",
+    "radius": "5",
+    "pitch": "10",
+    "thickness": "0.6",
     "color": "#ffffff"
   },
   "plants": [
     {
       "leafsize": 91,
-      "distance": 73,
+      "distance": 74,
       "travel": 60,
       "plantx": 97.127,
       "planty": 84.235,

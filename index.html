@@ -195,6 +195,42 @@ const config=await response.json();
 document.getElementById('gardenProject').textContent=JSON.stringify(config);
 document.querySelector('.scene').src=config.media['garden.png'];
 const greenhouseImage=config.media['foliage.png'];
+// Each video uses its own texture unit. Switching frost on while paused also
+// builds the pyramid for the frame already on the GPU, without a fresh upload.
+function glassFilmTexture(gl,unit){
+ let filtered=null;
+ return (video,upload,frost)=>{
+  const blur=frost>0,changed=filtered!==blur;
+  if(!upload&&!changed)return;
+  if(unit)gl.activeTexture(gl.TEXTURE0+unit);
+  if(changed){
+   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,blur?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+   filtered=blur;
+  }
+  if(upload)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+  if(blur)gl.generateMipmap(gl.TEXTURE_2D);
+  if(unit)gl.activeTexture(gl.TEXTURE0);
+ };
+}
+// Only the live drawing buffer adapts. Source media and saved settings stay intact.
+function glassFrameBudget(){
+ let level=0,elapsed=0,frames=0,slow=0,fast=0;
+ return {
+  get scale(){return [1,.75,.5625][level]},
+  sample(ms,playing){
+   if(!playing||ms<=0||ms>500){elapsed=frames=slow=fast=0;return false}
+   elapsed+=ms;frames++;
+   if(ms>35)slow++;
+   if(elapsed<1400)return false;
+   const strained=slow>=frames*.28,healthy=elapsed/frames<21&&slow<=1;
+   elapsed=frames=slow=0;
+   fast=healthy&&level?fast+1:0;
+   if(strained&&level<2){level++;return true}
+   if(fast>=7){fast=0;level--;return true}
+   return false;
+  }
+ };
+}
 // The same cutout travels across the opening without rotating or mirroring it.
 function gardenInset(width,height){
  return width<=height ? .27555556*40/310 : 40/1920;
@@ -479,7 +515,8 @@ void main(){
  vec2 ar=size/min(size.x,size.y);
  vec2 pos=(uv-.5)*ar;
  vec2 pixel=mediaRect.zw*vec2(9./16.,1.)/1080.;
- vec4 map=texture(glass,uv)*2.-1.;
+ vec4 map=vec4(0.);
+ if(relief>0.)map=texture(glass,uv)*2.-1.;
  // Keep the glass stationary in front of the film. Its microfacets
  // scatter neighbouring samples equally across all colour channels.
  vec2 slope=map.xy;
@@ -488,21 +525,27 @@ void main(){
  vec2 ripple=(slope*14.+grain*3.6)*relief;
  vec2 movieUV=(uv-mediaRect.xy)/mediaRect.zw+eye*vec2(.006,.004);
  vec2 st=movieUV+pixel*ripple/mediaRect.zw;
- float spread=frost*(30.+36.*frost);
- vec2 filmSize=vec2(textureSize(film,0));
- // Match the glass blur in screen space even when the clips differ in resolution.
- vec2 rightSize=vec2(textureSize(rightFilm,0));
- vec2 shortSides=vec2(min(filmSize.x,filmSize.y),min(rightSize.x,rightSize.y));
- vec2 lod=log2(1.+.75*spread*shortSides/1080.);
- vec3 c=vec3(0.);
- for(int i=0;i<12;i++){
-   float a=float(i)*2.399963;
-   vec2 offset=vec2(cos(a),sin(a))*sqrt((float(i)+.5)/12.)*spread*pixel*1.28;
-   c+=sceneAt(st+offset/mediaRect.zw,lod)/12.;
+ vec3 c;
+ if(frost<=0.){
+   c=sceneAt(st,vec2(0.));
+   if(relief>0.)c=mix(c,sceneAt(movieUV+pixel*ripple*2.4/mediaRect.zw,vec2(0.)),.055);
+ }else{
+   float spread=frost*(30.+36.*frost);
+   vec2 filmSize=vec2(textureSize(film,0));
+   // Match the glass blur in screen space even when the clips differ in resolution.
+   vec2 rightSize=vec2(textureSize(rightFilm,0));
+   vec2 shortSides=vec2(min(filmSize.x,filmSize.y),min(rightSize.x,rightSize.y));
+   vec2 lod=log2(1.+.75*spread*shortSides/1080.);
+   c=vec3(0.);
+   for(int i=0;i<12;i++){
+     float a=float(i)*2.399963;
+     vec2 offset=vec2(cos(a),sin(a))*sqrt((float(i)+.5)/12.)*spread*pixel*1.28;
+     c+=sceneAt(st+offset/mediaRect.zw,lod)/12.;
+   }
+   // A small, more sharply refracted component catches the edges of moving subjects.
+   vec3 detail=sceneAt(movieUV+pixel*ripple*2.4/mediaRect.zw,lod*.57);
+   c=mix(c,detail,.055*(1.-frost));
  }
- // A small, more sharply refracted component catches the edges of moving subjects.
- vec3 detail=sceneAt(movieUV+pixel*ripple*2.4/mediaRect.zw,lod*.57);
- c=mix(c,detail,.055*(1.-frost));
  float grit=dot(tilt,vec2(.8,-.6))*.07*relief;
  // Reveal the fixed mesh only near the pointer, independently of the eased reflection.
  float distanceToPointer=length((uv-pointerUV)*ar);
@@ -520,6 +563,7 @@ void main(){
    c*=1.-wire*.12*shadow;
    c=mix(c,mix(wireColor,vec3(1.),rim*.12),wire*metal*.94);
  }
+ if(spec<=0.){color=vec4(c,1.);return;}
  // A broad softbox reflected by the same fixed slopes that refract the film.
  // A dark surround gives the white parts of the film room to catch the light.
  vec2 delta=(uv-light)*ar+vec2(.12,-.135);
@@ -574,6 +618,7 @@ class FrostedVideo extends HTMLElement{
  connectedCallback(){
   if(this._end)return;
   const host=this,v=this.video,right=this.rightVideo,canvas=this.canvas,mesh=this.mesh;
+  const budget=glassFrameBudget();
   const abort=new AbortController(),listen=(el,key,fn)=>el.addEventListener(key,fn,{signal:abort.signal,passive:true});
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
   const plant=greenhouseLayer(gl,()=>{dirty=true;if(!available&&geometry)positionFilms()});
@@ -618,9 +663,10 @@ class FrostedVideo extends HTMLElement{
    for(let d of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,d,gl.CLAMP_TO_EDGE);
    return t;
   }
-  let bump,baker,material;
+  let bump,baker,material,baked=false,updateFilm,updateRight;
   function bake(){
    const w=canvas.width,h=canvas.height;
+   if(!baker)baker=program('bake');
    gl.useProgram(baker);gl.uniform2f(gl.getUniformLocation(baker,'paneSize'),w,h);
    gl.activeTexture(gl.TEXTURE1);
    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
@@ -630,10 +676,12 @@ class FrostedVideo extends HTMLElement{
    gl.viewport(0,0,w,h);gl.drawArrays(gl.TRIANGLES,0,3);
    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.deleteFramebuffer(f);
    gl.activeTexture(gl.TEXTURE0);gl.useProgram(material);
+   baked=true;
   }
   function init(){
    if(!gl)throw Error('WebGL 2');
-   baker=program('bake');bump=texture(1);
+   baker=null;bump=texture(1);
+   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
    const p=material=program('frag');
    for(let name of ['film','glass','rightFilm','pan','size','settings','radius','light','pointerUV','wireColor','meshSize','mediaRect','veil'])u[name]=gl.getUniformLocation(p,name);
    texture(3);gl.uniform1i(u.rightFilm,3);rightUpload=true;
@@ -641,7 +689,8 @@ class FrostedVideo extends HTMLElement{
    texture(0);gl.uniform1i(u.film,0);gl.uniform1i(u.glass,1);
    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
    plant.init(p);
-   if(v.readyState>=1)bake();
+   baked=false;
+   updateFilm=glassFilmTexture(gl,0);updateRight=glassFilmTexture(gl,3);
    rightReady=false;upload=dirty=true;
   }
   function path(t){
@@ -650,15 +699,11 @@ class FrostedVideo extends HTMLElement{
   }
   function draw(l){
    if(v.readyState<2)return;
-   if(upload){
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
-    gl.generateMipmap(gl.TEXTURE_2D);upload=false;
-   }
-   if(rightUpload&&right.readyState>=2){
-    gl.activeTexture(gl.TEXTURE3);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,right);
-    gl.generateMipmap(gl.TEXTURE_2D);rightUpload=false;rightReady=true;
-    gl.activeTexture(gl.TEXTURE0);
+   if(!baked&&options.grain>0)bake();
+   updateFilm(v,upload,options.frost);upload=false;
+   if(right.readyState>=2&&!host.hasAttribute('custom-video')){
+    updateRight(right,rightUpload,options.frost);
+    rightUpload=false;rightReady=true;
    }
    gl.uniform1f(u.pan,rightReady&&!host.hasAttribute('custom-video')?pan:-1);
    gl.viewport(0,0,canvas.width,canvas.height);
@@ -709,11 +754,11 @@ class FrostedVideo extends HTMLElement{
   function measure(){
    const box=canvas.getBoundingClientRect();
    const width=box.width||1,height=box.height||1,x=0,y=0;
-   const scale=Math.min(devicePixelRatio||1,2304/Math.max(width,height));
-   const cw=Math.round(width*scale),ch=Math.round(height*scale);
+   const scale=Math.min(devicePixelRatio||1,1920/Math.max(width,height))*budget.scale;
+   const cw=Math.max(1,Math.round(width*scale)),ch=Math.max(1,Math.round(height*scale));
    if(canvas.width!==cw||canvas.height!==ch){
     canvas.width=cw;canvas.height=ch;
-    if(available)bake();
+    baked=false;
    }
    const gradient=host.parentElement.querySelector('.veil').getBoundingClientRect();
    // Match the poster's design bounds, including the mobile crop rules.
@@ -779,6 +824,7 @@ class FrostedVideo extends HTMLElement{
   function tick(now){
    raf=0;
    if(document.hidden||!inView||!available)return;
+   if(budget.sample(now-prev,!v.paused&&v.readyState>=2&&!v.seeking))measure();
    const dt=Math.max(0,Math.min(.08,(now-prev)*.001));prev=now;
    if(!v.paused)time+=dt;
    if(!v.requestVideoFrameCallback&&!v.paused)upload=true;
@@ -788,9 +834,13 @@ class FrostedVideo extends HTMLElement{
    if(plant.move(dt,mouse,hover))dirty=true;
    const target=hover?mouse:path(time);
    for(let i=0;i<2;i++)if(Math.abs(light[i]-target[i])>.00005){
-    light[i]+=(target[i]-light[i])*(1-Math.exp(-dt*8));dirty=true;
+    light[i]+=(target[i]-light[i])*(1-Math.exp(-dt*8));
+    if(hover||v.paused||meshFade>0)dirty=true;
    }
-   try{if(upload||(rightUpload&&right.readyState>=2)||dirty)draw(light)}catch(err){fallback(err);return}
+   // The two video callbacks can land on consecutive display ticks. Batch the
+   // wall texture with the main film unless seeking, paused or starting up.
+   const independent=rightUpload&&right.readyState>=2&&!host.hasAttribute('custom-video')&&(!rightReady||v.paused||v.readyState<3);
+   try{if(upload||independent||dirty)draw(light)}catch(err){fallback(err);return}
    raf=requestAnimationFrame(tick);
   }
   function update(){
@@ -806,7 +856,6 @@ class FrostedVideo extends HTMLElement{
   }
   function resize(){
    if(!v.videoWidth)return;
-   if(available)bake();
    measure();upload=true;update();
   }
   function next(){upload=true;frame=v.requestVideoFrameCallback(next)}
